@@ -21,7 +21,7 @@ for tag in ("p1", "p2"):
     parts.append(d)
 P = pd.concat(parts, ignore_index=True)
 
-never = P["bench_fill_speed"] >= 0.99
+never = P["bench_fill_speed"] >= 0.3
 print("Players:", len(P), "| never filled bench:", never.sum())
 
 feats = ["n_steps", "action_rate", "bench_fill_speed", "evolutions_max"]
@@ -36,3 +36,19 @@ for k in range(2, 10):
         sils.append(silhouette_score(Xs, km.labels_))
         inertia.append(km.inertia_)
     print(f"{k}   {np.mean(inertia):8.0f}   {np.mean(sils):.3f}  (±{np.std(sils):.3f})")
+
+for k in (2, 3, 4):
+    labels = KMeans(n_clusters=k, random_state=0, n_init=10).fit_predict(Xs)
+    print(f"\nk={k} sizes:", np.bincount(labels))
+    print(P_main.groupby(labels)[feats].agg(["mean", "max"]).round(2).T)
+
+print("\nbench_fill_speed quantiles:")
+print(P_main["bench_fill_speed"].quantile([.5, .9, .95, .99, 1]).round(3))
+
+for cut in (0.25, 0.3, 0.4):
+    never = P["bench_fill_speed"] >= cut
+    main = P[~never].reset_index(drop=True)
+    Xs = RobustScaler().fit_transform(main[feats])
+    labels = KMeans(n_clusters=4, random_state=42, n_init=10).fit_predict(Xs)
+    print(f"\ncutoff {cut}: removed {never.sum()}, sizes {np.bincount(labels)}")
+    print(main.groupby(labels)[feats].mean().round(2))
