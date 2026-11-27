@@ -1,15 +1,50 @@
-from pathlib import Path
 import pandas as pd
+from pathlib import Path
 import matplotlib.pyplot as plt
 import seaborn as sns
 
 ROOT = Path(__file__).resolve().parents[2]
+
 PROCESSED = ROOT / "dataset" / "processed"
 OUT = ROOT / "outputs" / "correlation"
 OUT.mkdir(parents=True, exist_ok=True)
 
-df = pd.read_csv(PROCESSED / "final_battles.csv")
-X = df.drop(columns=["episode_id", "winner_p1", "winner_p2"])
+df = pd.read_csv(PROCESSED / "battles.csv")
+df1 = pd.read_csv(PROCESSED / "final_battles.csv")
+
+
+#=================================
+#   eda
+#=================================
+
+print(df.head())
+
+print("\nInfo:")
+print(df.info())
+
+print("\nStatistics:")
+print(df.describe())
+
+print("\nAverage Battle Length:")
+print(df["battle_length"].mean())
+
+print("\nShortest Battle:")
+print(df["battle_length"].min())
+
+print("\nLongest Battle:")
+print(df["battle_length"].max())
+
+print("\nPlayer 1 Wins:")
+print((df["player1_reward"] == 1).sum())
+
+print("\nPlayer 2 Wins:")
+print((df["player2_reward"] == 1).sum())
+
+#=================================
+#   correlation analysis
+#=================================
+
+X = df1.drop(columns=["episode_id", "winner_p1", "winner_p2"])
 
 corr = X.corr()
 
@@ -50,10 +85,6 @@ if pairs:
 
 
 fig, ax = plt.subplots(figsize=(12, 10))
-mask = pd.DataFrame(False, index=corr.index, columns=corr.columns)
-for i in range(len(corr)):
-    for j in range(i + 1, len(corr)):
-        pass                        
 
 sns.heatmap(
     corr,
