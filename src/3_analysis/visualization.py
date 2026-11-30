@@ -1,12 +1,14 @@
 import pandas as pd
-import matplotlib.pyplot as plt
 from sklearn.preprocessing import StandardScaler
 from sklearn.decomposition import PCA
+import matplotlib.pyplot as plt
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 df = pd.read_csv(ROOT / "dataset" / "processed" / "final_battles.csv")
 
+
+# Remove identifiers and outcome columns
 X = df.drop(
     columns=[
         "episode_id",
@@ -15,11 +17,19 @@ X = df.drop(
     ]
 )
 
-X = StandardScaler().fit_transform(X)
+# Scale
+scaler = StandardScaler()
+X_scaled = scaler.fit_transform(X)
 
+# PCA
 pca = PCA(n_components=2)
+X_pca = pca.fit_transform(X_scaled)
 
-X_pca = pca.fit_transform(X)
+print("Explained Variance Ratio:")
+print(pca.explained_variance_ratio_)
+
+print("\nCumulative Variance:")
+print(pca.explained_variance_ratio_.cumsum())
 
 plt.figure(figsize=(8,6))
 
