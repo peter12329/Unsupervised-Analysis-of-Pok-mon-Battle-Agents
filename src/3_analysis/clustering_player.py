@@ -22,7 +22,7 @@ for tag in ("p1", "p2"):
 P = pd.concat(parts, ignore_index=True)
 
 feats = ["n_steps", "action_rate", "bench_fill_speed", "evolutions_max"]
-never = P["bench_fill_speed"] >= 0.99
+never = P["bench_fill_speed"] >= 0.3
 
 main = P[~never].reset_index(drop=True)
 Xs = RobustScaler().fit_transform(main[feats])
