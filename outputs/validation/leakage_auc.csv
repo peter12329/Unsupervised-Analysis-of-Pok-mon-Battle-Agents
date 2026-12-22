@@ -1,0 +1,17 @@
+feature,auc,strength
+round,0.798,0.596
+p1_prizes,0.21,0.579
+battle_length,0.756,0.513
+p2_active,0.29,0.42
+p2_discard,0.698,0.395
+p2_prizes,0.688,0.377
+p2_bench,0.342,0.316
+p2_deckCount,0.378,0.245
+p1_handCount,0.598,0.195
+p1_bench,0.591,0.181
+p1_discard,0.427,0.146
+turn,0.572,0.144
+turnActionCount,0.437,0.125
+p1_deckCount,0.551,0.101
+p2_handCount,0.452,0.096
+p1_active,0.506,0.013

@@ -1,5 +1,4 @@
-"""Clustering analysis for the battle data: silhouette, elbow, player and behavior
-clustering, scaler comparison, and validation of the battle clusters.
+"""Choose k and validate the battle clusters.
 
 Validation answers two questions about the battle clusters:
 
@@ -15,17 +14,10 @@ Validation answers two questions about the battle clusters:
               exist because of those columns, they describe who won, not how the battle went.
 
 Run from anywhere:
-    python clustering_analysis.py
-    python clustering_analysis.py --steps silhouette elbow
-    python clustering_analysis.py --k 6 --scaler robust --seeds 10 --boot 20
+    python cluster_evaluation.py
+    python cluster_evaluation.py --steps silhouette elbow
+    python cluster_evaluation.py --k 6 --scaler robust --seeds 10 --boot 20
 
-Reads   dataset/processed/final_battles.csv, dataset/processed/behavior_features.csv
-Writes  outputs/silhouette.png, outputs/elbow.png
-        outputs/validation/leakage_auc.csv, stability.csv, cluster_vs_winner.csv,
-        validation.png, validation_report.md
-
-The thresholds used for the verdict are rules of thumb, not statistical tests. Read the
-numbers, not only the verdict line.
 """
 
 import argparse
@@ -55,27 +47,14 @@ PROCESSED = ROOT / "dataset" / "processed"
 OUT_DIR = ROOT / "outputs"
 OUT = OUT_DIR / "validation"
 
-ID_AND_OUTCOME = ["episode_id", "winner_p1", "winner_p2"]
 SCALERS = {"robust": RobustScaler, "standard": StandardScaler}
-REFERENCE_SEED = 42                       # same as clustering.py
-NEVER_FILLED_CUTOFF = 0.3                 # bench_fill_speed at or above this = never filled bench
-CUTOFFS_TO_TRY = (0.25, 0.3, 0.4)
-PLAYER_FEATS = ["n_steps", "action_rate", "bench_fill_speed", "evolutions_max"]
-BEHAVIOR_DROP = ["p1_active_switches", "p2_active_switches",
-                 "p1_energy_mean", "p2_energy_mean",
-                 "p1_bench_mean", "p2_bench_mean"]
-STEPS = ["silhouette", "players", "behavior", "robust_compare", "elbow", "validation"]
-
+REFERENCE_SEED = 42  # same as clustering.py
+STEPS = ["silhouette", "elbow", "validation"]
+ID_AND_OUTCOME = ["episode_id", "winner_p1", "winner_p2"]
 
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
-def save_fig(fig, path):
-    """Save a figure to `path` and close it, so plots never draw on top of each other."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fig.savefig(path, dpi=150, bbox_inches="tight")
-    plt.close(fig)
-
 
 def load(path):
     """Return (features, winner_p1 as 0/1). Rows with missing values are dropped."""
@@ -83,20 +62,22 @@ def load(path):
     missing = [c for c in ID_AND_OUTCOME if c not in df.columns]
     if missing:
         raise SystemExit(f"{path.name} is missing columns: {missing}")
+    
     before = len(df)
     df = df.dropna().reset_index(drop=True)
     if len(df) < before:
         print(f"Dropped {before - len(df)} rows with missing values.")
+
     y = df["winner_p1"].astype(int)
     if y.nunique() < 2:
         raise SystemExit("winner_p1 has only one value, so leakage cannot be measured.")
+    
     X = df.drop(columns=ID_AND_OUTCOME)
     constant = [c for c in X.columns if X[c].nunique() < 2]
     if constant:
         print(f"Ignoring constant columns: {constant}")
         X = X.drop(columns=constant)
     return X, y
-
 
 def scale(X, name):
     return SCALERS[name]().fit_transform(X)
@@ -105,31 +86,16 @@ def scale(X, name):
 def fit_kmeans(Xs, k, seed):
     return KMeans(n_clusters=k, random_state=seed, n_init=10).fit(Xs)
 
+def sampled_silhouette(Xs, labels):
+    """Silhouette on at most 5000 rows, to keep it fast."""
+    return silhouette_score(Xs, labels, sample_size=min(5000, len(Xs)), random_state=0)
 
-def sweep_k(Xs, k_values, header, n_seeds=5):
-    """Print mean inertia and mean silhouette over several seeds for each k."""
-    print(header)
-    for k in k_values:
-        sils, inertia = [], []
-        for seed in range(n_seeds):
-            km = fit_kmeans(Xs, k, seed)
-            sils.append(silhouette_score(Xs, km.labels_))
-            inertia.append(km.inertia_)
-        print(f"{k}   {np.mean(inertia):8.0f}   {np.mean(sils):.3f}  (±{np.std(sils):.3f})")
+def save_fig(fig, path):
+    """Save a figure to `path` and close it, so plots never draw on top of each other."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(path, dpi=150, bbox_inches="tight")
+    plt.close(fig)
 
-
-def print_cluster_summary(frame, Xs, ks=(2, 3, 4), agg=None):
-    """Print cluster sizes and per-cluster feature summaries.
-
-    `frame` must be a DataFrame with the same rows (and column names) as the
-    array `Xs` that is clustered.
-    """
-    for k in ks:
-        labels = fit_kmeans(Xs, k, 0).labels_
-        print(f"\nk={k} sizes:", np.bincount(labels))
-        grouped = frame.groupby(labels)
-        summary = grouped.agg(agg) if agg else grouped.mean()
-        print(summary.round(2).T)
 
 
 def leakage_table(X, y):
@@ -169,32 +135,6 @@ def cluster_vs_winner(labels, y):
     return table, normalized_mutual_info_score(y, labels)
 
 
-def silhouette(Xs, labels):
-    n = len(Xs)
-    return silhouette_score(Xs, labels, sample_size=min(5000, n), random_state=0)
-
-
-def verdict(nmi_full, nmi_clean, ari_ablation, ari_stab):
-    lines = []
-    if ari_stab >= 0.8:
-        lines.append("Stable: other seeds and samples reproduce the clusters well.")
-    elif ari_stab >= 0.5:
-        lines.append("Moderately stable: the clusters are recognisable but the boundaries move.")
-    else:
-        lines.append("Unstable: the clusters change a lot between runs, so do not over-interpret them.")
-    if nmi_full >= 0.3 and nmi_clean < 0.5 * nmi_full:
-        lines.append("Outcome-driven: the clusters carry a lot of information about the winner, and most of "
-                     "it disappears without the leaking columns.")
-    elif nmi_full >= 0.3:
-        lines.append("The clusters carry a lot of information about the winner even without the leaking columns.")
-    else:
-        lines.append("The clusters say little about the winner.")
-    if ari_ablation < 0.5:
-        lines.append("Dropping the leaking columns changes the clustering substantially (ARI below 0.5).")
-    else:
-        lines.append("The clustering survives dropping the leaking columns (ARI 0.5 or more).")
-    return lines
-
 
 # ---------------------------------------------------------------------------
 # Analysis steps
@@ -215,91 +155,8 @@ def run_silhouette(X_scaled):
     ax.set_ylabel("Silhouette Score")
     save_fig(fig, OUT_DIR / "silhouette.png")
 
-
-def run_players(beh):
-    parts = []
-    for tag in ("p1", "p2"):
-        parts.append(pd.DataFrame({
-            "episode_id": beh["episode_id"],
-            "seat": tag,
-            "n_steps": np.log1p(beh["n_steps"]),
-            "action_rate": beh[f"{tag}_action_rate"],
-            "bench_fill_speed": beh[f"{tag}_bench_fill_speed"],
-            "evolutions_max": beh[f"{tag}_evolutions_max"],
-        }))
-    P = pd.concat(parts, ignore_index=True)
-
-    never = P["bench_fill_speed"] >= NEVER_FILLED_CUTOFF
-    print("Players:", len(P), "| never filled bench:", never.sum())
-
-    P_main = P[~never].reset_index(drop=True)
-    Xs_players = RobustScaler().fit_transform(P_main[PLAYER_FEATS])
-
-    sweep_k(Xs_players, range(2, 10),
-            "\nk   inertia   silhouette (excluding never-filled-bench)")
-    print_cluster_summary(P_main[PLAYER_FEATS], Xs_players, agg=["mean", "max"])
-
-    print("\nbench_fill_speed quantiles:")
-    print(P_main["bench_fill_speed"].quantile([.5, .9, .95, .99, 1]).round(3))
-
-    for cut in CUTOFFS_TO_TRY:
-        never_cut = P["bench_fill_speed"] >= cut
-        P_cut = P[~never_cut].reset_index(drop=True)
-        Xs_cut = RobustScaler().fit_transform(P_cut[PLAYER_FEATS])
-        labels_cut = fit_kmeans(Xs_cut, 4, REFERENCE_SEED).labels_
-        print(f"\ncutoff {cut}: removed {never_cut.sum()}, sizes {np.bincount(labels_cut)}")
-        print(P_cut.groupby(labels_cut)[PLAYER_FEATS].mean().round(2))
-
-
-def run_behavior(beh):
-    X_behavior = beh.drop(columns=["episode_id"] + BEHAVIOR_DROP)
-    X_behavior["n_steps"] = np.log1p(beh["n_steps"])
-    Xs_behavior = RobustScaler().fit_transform(X_behavior)
-
-    sweep_k(Xs_behavior, range(2, 10), "k   inertia   silhouette (mean of 5 seeds)")
-    # group means in scaled space, so wrap the array back into a DataFrame
-    scaled_frame = pd.DataFrame(Xs_behavior, columns=X_behavior.columns)
-    print_cluster_summary(scaled_frame, Xs_behavior)
-
-
-def run_robust_compare(X):
-    """Compare scalers. log1p is only applied to columns that are never negative."""
-    nonneg = X.columns[(X >= 0).all()]
-    skipped = [c for c in X.columns if c not in nonneg]
-    if skipped:
-        print(f"log1p skipped for columns with negative values: {skipped}")
-    X_log = X.copy()
-    X_log[nonneg] = np.log1p(X_log[nonneg])
-
-    variants = {
-        "standard": StandardScaler().fit_transform(X),
-        "robust": RobustScaler().fit_transform(X),
-        "log1p+standard": StandardScaler().fit_transform(X_log),
-    }
-
-    # Sanity check: robust scaling can blow up columns with a tiny IQR
-    print("Max |value| per column after RobustScaler:")
-    print(pd.DataFrame(variants["robust"], columns=X.columns).abs().max().round(1))
-
-    seeds = [0, 1, 2, 3, 4]
-    for name, Xs_variant in variants.items():
-        print(f"\n{name}")
-        for k in range(2, 9):
-            sils, smallest = [], []
-            for s in seeds:
-                labels = KMeans(n_clusters=k, random_state=s, n_init=10).fit_predict(Xs_variant)
-                sils.append(silhouette_score(Xs_variant, labels))
-                smallest.append(np.bincount(labels).min())
-            print(f"k={k}  silhouette={np.mean(sils):.3f} (±{np.std(sils):.3f})  "
-                  f"smallest cluster≈{int(np.mean(smallest))}")
-
-
 def run_elbow(X_scaled):
-    wcss = []
-    for k in range(1, 11):
-        elbow_model = KMeans(n_clusters=k, random_state=REFERENCE_SEED, n_init=10)
-        elbow_model.fit(X_scaled)
-        wcss.append(elbow_model.inertia_)
+    wcss = [fit_kmeans(X_scaled, k, REFERENCE_SEED).inertia_ for k in range(1, 11)]
 
     fig, ax = plt.subplots()
     ax.plot(range(1, 11), wcss, marker="o")
@@ -337,7 +194,6 @@ def run_validation(args, X, y):
     summary = stab.groupby("check")["ari"].agg(["mean", "std", "min"]).round(3)
     print("Stability (ARI against the reference clustering):")
     print(summary.to_string(), "\n")
-    ari_stab = float(stab["ari"].mean())
 
     # ---- 2. leakage ablation
     table_full, nmi_full = cluster_vs_winner(ref_labels, y)
@@ -356,17 +212,13 @@ def run_validation(args, X, y):
         print(f"Without {len(flagged)} leaking column(s):")
         print(f"  agreement with the full clustering (ARI): {ari_ablation:.3f}")
         print(f"  information about the winner (NMI):       {nmi_clean:.3f}  (was {nmi_full:.3f})")
-        print(f"  silhouette: {silhouette(Xs, ref_labels):.3f} -> {silhouette(Xs_clean, clean_labels):.3f} "
+        print(f"  silhouette: {sampled_silhouette(Xs, ref_labels):.3f} -> {sampled_silhouette(Xs_clean, clean_labels):.3f} "
               "(computed in different feature spaces, so only roughly comparable)\n")
     else:
         ari_ablation, nmi_clean = 1.0, nmi_full
-        print("No leaking columns to remove, so no ablation was run.\n")
-
-    lines = verdict(nmi_full, nmi_clean, ari_ablation, ari_stab)
-    print("Verdict (rules of thumb):")
-    for line in lines:
-        print("  -", line)
-
+        reason = "every column is flagged" if flagged else "no columns are flagged"
+        print(f"Ablation not run: {reason}.\n")
+        
     # ---- figure
     fig, (a, b) = plt.subplots(1, 2, figsize=(13, 5))
     top = leak.head(12)[::-1]
@@ -391,12 +243,11 @@ def run_validation(args, X, y):
 
     # ---- written report
     report = [f"# Cluster validation (k={args.k}, scaler={args.scaler}, {len(X)} battles)", "",
-              "## Verdict (rules of thumb)", *[f"- {line}" for line in lines], "",
               "## Stability (ARI against the reference clustering)", "```", summary.to_string(), "```", "",
               "## Leakage candidates", "```", leak.head(10).to_string(index=False), "```",
               f"Treated as leaking: {flagged or 'none'}", "",
               "## Clusters vs winner", "```", table_full.to_string(), "```",
-              f"NMI with the winner: {nmi_full:.3f} (without leaking columns: {nmi_clean:.3f})"]
+              f"NMI with the winner: {nmi_full:.3f}" + (f" (without leaking columns: {nmi_clean:.3f})" if did_ablation else " (ablation not run)")]
     (OUT / "validation_report.md").write_text("\n".join(report), encoding="utf-8")
     print(f"\nSaved to {OUT}")
 
@@ -408,7 +259,6 @@ def main():
     ap = argparse.ArgumentParser(
         description="Clustering analysis of battles, with stability and leakage validation")
     ap.add_argument("--data", type=Path, default=PROCESSED / "final_battles.csv")
-    ap.add_argument("--behavior", type=Path, default=PROCESSED / "behavior_features.csv")
     ap.add_argument("--steps", nargs="*", choices=STEPS, default=STEPS,
                     help="which steps to run (default: all)")
     ap.add_argument("--k", type=int, default=6, help="number of clusters (clustering.py uses 6)")
@@ -428,8 +278,7 @@ def main():
 
     # Load and clean once, then share with every step.
     X, y = load(args.data)
-    X_scaled = StandardScaler().fit_transform(X)
-    beh = pd.read_csv(args.behavior) if {"players", "behavior"} & set(args.steps) else None
+    X_scaled = scale(X, "standard")
 
     for step in STEPS:
         if step not in args.steps:
@@ -437,12 +286,6 @@ def main():
         print(f"\n{'=' * 10} {step} {'=' * 10}")
         if step == "silhouette":
             run_silhouette(X_scaled)
-        elif step == "players":
-            run_players(beh)
-        elif step == "behavior":
-            run_behavior(beh)
-        elif step == "robust_compare":
-            run_robust_compare(X)
         elif step == "elbow":
             run_elbow(X_scaled)
         elif step == "validation":
