@@ -43,7 +43,6 @@ profile.round(3).to_csv(out_dir / "cluster_profile.csv")
 sizes = df["cluster"].value_counts().sort_index()
 
 lim = max(np.abs(profile.values).max(), 0.1)
-print(df['winner_p1'].value_counts())
 fig, ax = plt.subplots(figsize=(11, 5))
 im = ax.imshow(profile.values, cmap="coolwarm", vmin=-lim, vmax=lim, aspect="auto")
 ax.set_xticks(range(len(profile.columns)))
@@ -64,13 +63,7 @@ leak["n"] = sizes
 print(leak)
 plt.show()
 
-print(len(df))
-
-
-
-#======================
-#   profile player
-#======================
+# Player cluster profiles
 
 OUTDIR = ROOT / "outputs" / "player"
 OUTDIR.mkdir(parents=True, exist_ok=True)
@@ -103,4 +96,3 @@ plt.tight_layout()
 plt.savefig(OUTDIR / "player_cluster_profile.png", dpi=150)
 print("Saved to", OUTDIR / "player_cluster_profile.png")
 plt.show()
-print(df_player.columns.tolist()); print(df_player.head(3))
